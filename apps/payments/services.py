@@ -236,7 +236,7 @@ def paystack_webhook(request):
             description="Wallet credited via Paystack deposit"
             
 )
-
+             # Notify the goal owner.
         create_notification(
                 user=deposit.user,
                 notification_type=Notification.Type.DEPOSIT_SUCCESS,
@@ -246,8 +246,16 @@ def paystack_webhook(request):
                 event_key=f"deposit-success:{deposit.reference}",
                 
 )
+        transaction.on_commit(
+            lambda: send_deposit_email.delay(
+                user_id=deposit.user_id,
+                amount=str(deposit.amount),
+                reference=deposit.reference
+            )
+        )
 
     return Response(
         {"status": "success"},
         status=status.HTTP_200_OK
     )
+    

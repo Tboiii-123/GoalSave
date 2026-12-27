@@ -30,7 +30,11 @@ SECRET_KEY = config("SECRET_KEY")
 DEBUG = config("DEBUG", default=False, cast=bool)
 
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = ["*"]  # Development only
+
+CORS_ALLOWED_ORIGINS = [
+    "http://127.0.0.1:5501",
+]
 
 
 
@@ -63,6 +67,8 @@ INSTALLED_APPS = [
 
     #Doc
     "drf_spectacular",
+
+    "corsheaders",
     
     
 ]
@@ -75,6 +81,9 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+
+      "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.common.CommonMiddleware",
 ]
 
 ROOT_URLCONF = 'GoalSave.urls'
@@ -300,3 +309,4 @@ GOALSAVE_BACKEND_URL = config(
     "GOALSAVE_BACKEND_URL",
     default="http://127.0.0.1:8000",
 )
+

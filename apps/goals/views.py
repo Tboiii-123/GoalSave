@@ -29,9 +29,7 @@ from apps.utils.financial_coach import (
     generate_financial_coach_response, 
 )
 from apps.utils.goal_financial_coach import generate_goal_ai_response
-from apps.goals.tasks import send_goal_funding_notification
-
-from apps.goals.tasks import send_goal_invitation_email
+from apps.goals.tasks import send_goal_invitation_email,send_notification_email
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
 
@@ -57,6 +55,7 @@ from apps.notifications.services import create_notification
         ),
     ],
 )
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 @throttle_classes([MessageThrottle])
@@ -76,25 +75,48 @@ def create_goal(request):
                 )
 
                 GoalShareActivity.objects.create(
-                        goal=goal,
-                        user=request.user,
-                        activity_type=GoalShareActivityType.GOAL_CREATED,
-                        message=f"{request.user.first_name} created the shared goal."
+                    goal=goal,
+                    user=request.user,
+                    activity_type=GoalShareActivityType.GOAL_CREATED,
+                    message=f"{request.user.first_name} created the shared goal."
+                )
 
-                                )
+            # Create notification
+            notification, created = create_notification(
+                user=request.user,
+                notification_type=Notification.Type.GOAL_CREATED,
+                title="Goal Created Successfully",
+                message=f"Your savings goal '{goal.name}' has been created successfully.",
+                data={
+                    "goal_id": str(goal.id),
+                    "goal_name": goal.name,
+                    "is_shared": goal.is_shared,
+                },
+                event_key=f"goal-created:{goal.id}",
+            )
 
+            # Send email only after the database commits
+            if created:
+                transaction.on_commit(
+                    lambda: send_notification_email.delay(
+                        str(notification.id)
+                    )
+                )
 
-                # Invalidate user's goal list
-        invalidate_cache(
-            f"goals:{request.user.id}"
-        )
+            # Invalidate goal cache after commit
+            transaction.on_commit(
+                lambda: invalidate_cache(f"goals:{request.user.id}")
+            )
 
         return Response(
             SavingsGoalSerializer(goal).data,
             status=status.HTTP_201_CREATED,
         )
 
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        serializer.errors,
+        status=status.HTTP_400_BAD_REQUEST,
+    )
 
 
 @extend_schema(
@@ -185,19 +207,7 @@ def retrieve_goal(request, pk):
 
 
 
-@extend_schema(
-    tags=["Goals"],
-    summary="Delete a savings goal",
-    description=(
-        "Deletes a savings goal. "
-        "A goal cannot be deleted if it contains saved funds."
-    ),
-    request=None,
-    responses={
-        200: MessageSerializer,
-        404: MessageSerializer,
-    },
-)
+
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
 @throttle_classes([MessageThrottle])
@@ -213,13 +223,6 @@ def delete_goal(request, pk):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    if goal.owner != request.user:
-        return Response(
-            {"detail": "Only the owner can delete this goal."},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-
     if goal.saved_amount > 0:
         return Response(
             {
@@ -228,23 +231,51 @@ def delete_goal(request, pk):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    goal.delete()
+    with transaction.atomic():
+        goal_name = goal.name
+        goal_id = str(goal.id)
 
-     # Invalidate goal list
-    invalidate_cache(
-        f"goals:{request.user.id}"
-    )
+        # Create notification before deleting the goal
+        notification, created = create_notification(
+            user=request.user,
+            notification_type=Notification.Type.GOAL_DELETED,
+            title="Goal Deleted",
+            message=f"Your savings goal '{goal_name}' has been deleted successfully.",
+            data={
+                "goal_id": goal_id,
+                "goal_name": goal_name,
+            },
+            event_key=f"goal-deleted:{goal_id}",
+        )
 
-    # Invalidate individual goal
-    invalidate_cache(
-        f"goal:{request.user.id}:{pk}"
-    )
+        # Delete goal
+        goal.delete()
+
+        # Send email only after successful commit
+        if created:
+            transaction.on_commit(
+                lambda: send_notification_email.delay(
+                    str(notification.id)
+                )
+            )
+
+        # Invalidate caches after commit
+        transaction.on_commit(
+            lambda: invalidate_cache(
+                f"goals:{request.user.id}"
+            )
+        )
+
+        transaction.on_commit(
+            lambda: invalidate_cache(
+                f"goal:{request.user.id}:{pk}"
+            )
+        )
 
     return Response(
         {"detail": "Goal deleted successfully."},
-          status=status.HTTP_200_OK
+        status=status.HTTP_200_OK
     )
-
 
 @extend_schema(
     tags=["Goals"],
@@ -534,7 +565,7 @@ def fund_goal(request, pk):
         )
 
         # In-app notification for the contributor
-        create_notification(
+        notification,created=create_notification(
             user=request.user,
             notification_type=Notification.Type.GOAL_FUNDING,
             title="Goal funded successfully",
@@ -555,24 +586,24 @@ def fund_goal(request, pk):
         )
 
         # Notify the goal owner when the goal reaches its target.
-        if goal_completed:
-            create_notification(
-                user=goal.owner,
-                notification_type=Notification.Type.GOAL_COMPLETED,
-                title="Savings goal completed!",
-                message=(
-                    f"Your goal '{goal.name}' has reached "
-                    f"its target of ₦{goal.target_amount:,.2f}."
-                ),
-                data={
-                    "goal_id": str(goal.pk),
-                    "goal_name": goal.name,
-                    "target_amount": str(goal.target_amount),
-                    "saved_amount": str(goal.saved_amount),
-                    "reference": reference,
-                },
-                event_key=f"goal-completed:{goal.pk}",
-            )
+        # if goal_completed:
+        #     create_notification(
+        #         user=goal.owner,
+        #         notification_type=Notification.Type.GOAL_COMPLETED,
+        #         title="Savings goal completed!",
+        #         message=(
+        #             f"Your goal '{goal.name}' has reached "
+        #             f"its target of ₦{goal.target_amount:,.2f}."
+        #         ),
+        #         data={
+        #             "goal_id": str(goal.pk),
+        #             "goal_name": goal.name,
+        #             "target_amount": str(goal.target_amount),
+        #             "saved_amount": str(goal.saved_amount),
+        #             "reference": reference,
+        #         },
+        #         event_key=f"goal-completed:{goal.pk}",
+        #     )
 
         # Invalidate caches only after the transaction commits.
         transaction.on_commit(
@@ -582,17 +613,15 @@ def fund_goal(request, pk):
             ),
             robust=True,
         )
-
-        # Queue the email after commit.
-        transaction.on_commit(
-            lambda: send_goal_funding_notification.delay(
-                goal_id=goal.pk,
-                contributor_email=request.user.email,
-                amount=str(amount),
-                reference=reference,
-            ),
-            robust=True,
-        )
+        if created:
+                
+            # Queue the email after commit.
+            transaction.on_commit(
+                lambda: send_notification_email.delay(
+                notification_id=notification.id
+                ),
+                robust=True,
+            )
 
     return Response(
         {
@@ -1309,11 +1338,11 @@ def smart_goal_planner(request):
 
     plan_serializer.is_valid(raise_exception=True)
 
+
     return Response(
         plan_serializer.validated_data,
         status=status.HTTP_200_OK,
     )
-
 
 
 

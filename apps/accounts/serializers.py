@@ -59,6 +59,8 @@ class UserSerializer(serializers.ModelSerializer):
             "profile"
         ]
 
+        read_only_fields = ["id", "email"]
+
     def update(self, instance, validated_data):
 
         profile_data = validated_data.pop("profile", None)

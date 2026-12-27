@@ -15,10 +15,17 @@ class Notification(models.Model):
         GOAL_FUNDING = "GOAL_FUNDING", "Goal Contribution"
         GOAL_COMPLETED = "GOAL_COMPLETED", "Goal Completed"
         GOAL_INVITATION = "GOAL_INVITATION", "Goal Invitation"
+        GOAL_CREATED = "GOAL_CREATED", "Goal Created"
+        GOAL_DELETED = "GOAL_DELETED", "Goal Deleted"
         GOAL_INVITATION_ACCEPTED = (
             "GOAL_INVITATION_ACCEPTED",
             "Goal Invitation Accepted",
         )
+        GOAL_INVITATION_DECLINED = (
+            "GOAL_INVITATION_DECLINED",
+            "Goal Invitation Declined",
+
+)
 
     id = models.UUIDField(
         primary_key=True,

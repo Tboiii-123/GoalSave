@@ -1,6 +1,6 @@
 from django.shortcuts import render
 
-from rest_framework import status
+from rest_framework import status,serializers
 from rest_framework.decorators import api_view, permission_classes,throttle_classes
 # Create your views here.
 from .serializers import RegisterSerializer, UserSerializer,ProfileSerializer,LogoutSerializer
@@ -14,6 +14,7 @@ from .models import User
 from drf_spectacular.utils import (
     extend_schema,
     OpenApiResponse,
+    inline_serializer,
 )
 
 
@@ -47,23 +48,31 @@ def register_view(request):
     }, status=400)
 
 
+
+UserResponseSerializer = inline_serializer(
+    name="UserResponse",
+    fields={
+        "message": serializers.CharField(),
+        "data": UserSerializer(),
+    },
+)
+
+
 @extend_schema(
     methods=["GET"],
     tags=["Authentication"],
     summary="Retrieve my profile",
     description="Returns the authenticated user's profile.",
-    responses={
-        200: ProfileSerializer,
-    },
+    responses={200: UserResponseSerializer},
 )
 @extend_schema(
     methods=["PATCH"],
     tags=["Authentication"],
     summary="Update my profile",
     description="Updates the authenticated user's profile.",
-    request=ProfileSerializer,
+    request=UserSerializer,
     responses={
-        200: ProfileSerializer,
+        200: UserResponseSerializer,
         400: OpenApiResponse(description="Validation error"),
     },
 )
@@ -71,36 +80,27 @@ def register_view(request):
 @permission_classes([IsAuthenticated])
 @throttle_classes([MessageThrottle])
 def my_profile(request):
-    profile = request.user
+    user = request.user
 
     if request.method == "GET":
-        serializer = UserSerializer(profile)
-        return Response(
-               {
+        serializer = UserSerializer(user)
+        return Response({
             "message": "Profile",
-            "profile": serializer.data
-        },
-        )
+            "data": serializer.data,
+        })
 
-    serializer = UserSerializer(
-        profile,
-        data=request.data,
-        partial=True
-    )
-
+    serializer = UserSerializer(user, data=request.data, partial=True)
     serializer.is_valid(raise_exception=True)
     serializer.save()
 
-    return Response(
-        {
-            "message": "Profile updated successfully.",
-            "data": serializer.data
-        },
-        status=status.HTTP_200_OK
-    )
+    return Response({
+        "message": "Profile updated successfully.",
+        "data": serializer.data,
+    })
 
 
-
+    
+    
 @extend_schema(
     tags=["Authentication"],
     summary="Logout",

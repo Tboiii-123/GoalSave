@@ -3,7 +3,7 @@ from django.db import transaction
 from django.conf import settings
 from django.core.mail import send_mail
 from apps.goals.models import GoalInvitation, InvitationStatus,SavingsGoal
-
+from apps.notifications.models import Notification
 
 
 @shared_task(
@@ -68,79 +68,36 @@ def check_goal_completion(self, goal_id):
 
 
 
-
-
 @shared_task(
     bind=True,
     max_retries=3,
     default_retry_delay=30,
 )
-def send_goal_funding_notification(
-    self,
-    goal_id,
-    contributor_email,
-    amount,
-    reference,
-):
-    goal = SavingsGoal.objects.filter(pk=goal_id).first()
-
-    if goal is None:
-        return {
-            "success": False,
-            "message": "Goal not found.",
-        }
-
-    # Support either the existing `user` field or
-    # a renamed `owner` field.
-    owner = (
-        getattr(goal, "owner", None)
-        or getattr(goal, "user", None)
-    )
-
-    owner_email = getattr(owner, "email", None)
-
-    recipients = list(dict.fromkeys(
-        email
-        for email in (owner_email, contributor_email)
-        if email
-    ))
-
-    if not recipients:
-        return {
-            "success": False,
-            "message": "No notification recipients available.",
-        }
-
-    subject = f"New contribution to {goal.name}"
-
-    message = (
-        f"A contribution of {amount} was successfully made "
-        f"to the savings goal '{goal.name}'.\n\n"
-        f"Goal: {goal.name}\n"
-        f"Contribution: {amount}\n"
-        f"Reference: {reference}\n"
-        f"Current saved amount: {goal.saved_amount}\n\n"
-        "Log in to GoalSave to view your savings progress."
-    )
+def send_notification_email(self, notification_id):
 
     try:
+        notification = Notification.objects.select_related(
+            "user"
+        ).get(pk=notification_id)
+
+        user = notification.user
+
+        if not user.email:
+            return
+
         send_mail(
-            subject=subject,
-            message=message,
+            subject=notification.title,
+            message=notification.message,
             from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=recipients,
+            recipient_list=[user.email],
             fail_silently=False,
         )
 
-        return {
-            "success": True,
-            "message": "Contribution notification sent.",
-            "goal_id": str(goal.pk),
-        }
+    except Notification.DoesNotExist:
+        return
 
     except Exception as exc:
         raise self.retry(exc=exc)
-
 
 
 

@@ -129,7 +129,7 @@ def monthly_savings(request):
     period = request.query_params.get("period", "3m")
 
     queryset = GoalFunding.objects.filter(
-        goal__user=request.user
+        goal__owner=request.user
     )
 
     today = timezone.now()
